@@ -1,179 +1,110 @@
-
 <?php
-error_reporting(E_ALL);
-ini_set('display_errors', '1');
-ini_set('display_startup_errors', '1');
 
+require_once __DIR__ . "/../../includes/auth_check.php";
+require_once __DIR__ . "/../../config/app.php";
+require_once __DIR__ . "/../../config/database.php";
 
-echo "CHECK 1: PHP is running.<br>";
-
-require_once __DIR__ . "/../../../includes/auth_check.php";
-
-echo "CHECK 2: Authentication passed.<br>";
-
-require_once __DIR__ . "/../../../config/app.php";
-
-echo "CHECK 3: App config loaded.<br>";
-
-require_once __DIR__ . "/../../../config/database.php";
-
-echo "CHECK 4: Database connected.<br>";
-
-echo "CHECK 5: Continuing execution.<br>";
-
-
-// Allowed roles
 require_role(['admin', 'receptionist', 'doctor']);
 
-// Determine which doctor profile to display
-$doctorId = 0;
+$role = $_SESSION['role'];
 
-if ($_SESSION['role'] === 'doctor') {
+// Search
+$search = trim($_GET['search'] ?? '');
 
-    // A doctor can only view their own schedule
-    $stmt = $conn->prepare(
-        "SELECT doctor_id
-         FROM doctors
-         WHERE user_id = ?
-         LIMIT 1"
-    );
+// Pagination
+$perPage = 10;
+$page = max(1, (int) ($_GET['page'] ?? 1));
+$offset = ($page - 1) * $perPage;
 
-    if (!$stmt) {
-        http_response_code(500);
-        exit("Unable to retrieve doctor profile.");
-    }
+// Convert DOC-000001 into internal doctor ID
+$searchId = 0;
 
-    $stmt->bind_param("i", $_SESSION['user_id']);
-    $stmt->execute();
-
-    $doctor = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
-
-    if (!$doctor) {
-        http_response_code(404);
-        exit("Doctor profile not found.");
-    }
-
-    $doctorId = (int) $doctor['doctor_id'];
-
-} else {
-
-    // Admin and Receptionist select a doctor
-    $doctorId = max(0, (int) ($_GET['doctor_id'] ?? 0));
+if (preg_match('/^DOC-(\d+)$/i', $search, $matches)) {
+    $searchId = (int) $matches[1];
 }
 
-// Fetch doctor list for Admin and Receptionist
-$doctors = [];
+$searchLike = "%" . $search . "%";
 
-if ($_SESSION['role'] !== 'doctor') {
+// Search conditions: Doctor ID, name, specialization, staff username
+$where = "WHERE (
+    d.doctor_id = ?
+    OR d.full_name LIKE ?
+    OR d.specialization LIKE ?
+    OR u.username LIKE ?
+)";
 
-    $doctorResult = $conn->query(
-        "SELECT doctor_id, full_name, specialization
-         FROM doctors
-         ORDER BY full_name ASC"
-    );
+// Count matching doctors
+$countStmt = $conn->prepare(
+    "SELECT COUNT(*) AS total
+     FROM doctors d
+     INNER JOIN users u ON d.user_id = u.user_id
+     $where"
+);
 
-    if (!$doctorResult) {
-        http_response_code(500);
-        exit("Unable to retrieve doctors.");
-    }
-
-    while ($row = $doctorResult->fetch_assoc()) {
-        $doctors[] = $row;
-    }
-
-    // If no doctor selected, show first doctor
-    if ($doctorId === 0 && count($doctors) > 0) {
-        $doctorId = (int) $doctors[0]['doctor_id'];
-    }
+if (!$countStmt) {
+    http_response_code(500);
+    exit("Unable to retrieve doctors.");
 }
 
-// Fetch selected doctor details
-$selectedDoctor = null;
+$countStmt->bind_param(
+    "isss",
+    $searchId,
+    $searchLike,
+    $searchLike,
+    $searchLike
+);
+$countStmt->execute();
 
-if ($doctorId > 0) {
+$totalDoctors = (int) $countStmt
+    ->get_result()
+    ->fetch_assoc()['total'];
 
-    $stmt = $conn->prepare(
-        "SELECT doctor_id, full_name, specialization
-         FROM doctors
-         WHERE doctor_id = ?
-         LIMIT 1"
-    );
+$countStmt->close();
 
-    if (!$stmt) {
-        http_response_code(500);
-        exit("Unable to retrieve doctor information.");
-    }
+$totalPages = max(1, (int) ceil($totalDoctors / $perPage));
 
-    $stmt->bind_param("i", $doctorId);
-    $stmt->execute();
+// Fetch doctors
+$stmt = $conn->prepare(
+    "SELECT
+        d.doctor_id,
+        d.full_name,
+        d.specialization,
+        d.consultation_fee,
+        d.default_consultation_minutes,
+        d.daily_appointment_limit,
+        u.username,
+        u.status AS account_status
+     FROM doctors d
+     INNER JOIN users u ON d.user_id = u.user_id
+     $where
+     ORDER BY d.doctor_id DESC
+     LIMIT ? OFFSET ?"
+);
 
-    $selectedDoctor = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
-
-    if (!$selectedDoctor) {
-        http_response_code(404);
-        exit("Doctor not found.");
-    }
+if (!$stmt) {
+    http_response_code(500);
+    exit("Unable to retrieve doctors.");
 }
 
-// Fetch weekly schedules
-$schedules = [];
+$stmt->bind_param(
+    "isssii",
+    $searchId,
+    $searchLike,
+    $searchLike,
+    $searchLike,
+    $perPage,
+    $offset
+);
+$stmt->execute();
 
-if ($selectedDoctor) {
+$result = $stmt->get_result();
 
-    $stmt = $conn->prepare(
-        "SELECT
-            schedule_id,
-            day_of_week,
-            start_time,
-            end_time,
-            is_active
-         FROM doctor_schedules
-         WHERE doctor_id = ?
-         ORDER BY day_of_week ASC, start_time ASC"
-    );
-
-    if (!$stmt) {
-        http_response_code(500);
-        exit("Unable to retrieve doctor schedules.");
-    }
-
-    $stmt->bind_param("i", $doctorId);
-    $stmt->execute();
-
-    $result = $stmt->get_result();
-
-    while ($row = $result->fetch_assoc()) {
-        $schedules[] = $row;
-    }
-
-    $stmt->close();
-}
-
-// Day names
-$dayNames = [
-    1 => 'Monday',
-    2 => 'Tuesday',
-    3 => 'Wednesday',
-    4 => 'Thursday',
-    5 => 'Friday',
-    6 => 'Saturday',
-    7 => 'Sunday'
-];
-
-// Escape output
 function e($value): string {
     return htmlspecialchars(
         (string) $value,
         ENT_QUOTES,
         'UTF-8'
     );
-}
-
-// Format time
-function formatTime($time): string {
-    return date('h:i A', strtotime($time));
 }
 
 ?>
@@ -185,10 +116,9 @@ function formatTime($time): string {
 
     <meta charset="UTF-8">
 
-    <meta name="viewport"
-          content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <title>Doctor Schedules | Clinic & Pharmacy</title>
+    <title>Doctor Management | Clinic & Pharmacy</title>
 
     <link rel="stylesheet"
           href="<?php echo BASE_URL; ?>/assets/css/style.css">
@@ -201,175 +131,209 @@ function formatTime($time): string {
 
     <section class="welcome">
 
-        <h1>Doctor Schedule Management</h1>
+        <h1>Doctor Management</h1>
 
         <p>
-            View weekly availability and working sessions
-            of registered doctors.
+            View, search and manage registered doctor profiles.
         </p>
 
         <hr>
 
-        <?php if ($_SESSION['role'] !== 'doctor'): ?>
+        <p>
+            <strong>Total Doctors:</strong>
+            <?php echo $totalDoctors; ?>
+        </p>
 
-            <form method="GET" action="">
+        <?php if ($role === 'admin'): ?>
 
-                <label for="doctor_id">
-                    Select Doctor
-                </label>
-
-                <br>
-
-                <select
-                    name="doctor_id"
-                    id="doctor_id"
-                    required
-                >
-
-                    <?php foreach ($doctors as $doctor): ?>
-
-                        <option
-                            value="<?php echo (int) $doctor['doctor_id']; ?>"
-                            <?php echo (
-                                $doctorId === (int) $doctor['doctor_id']
-                            ) ? 'selected' : ''; ?>
-                        >
-
-                            <?php
-                            echo e($doctor['full_name']);
-                            echo ' - ';
-                            echo e($doctor['specialization']);
-                            ?>
-
-                        </option>
-
-                    <?php endforeach; ?>
-
-                </select>
-
-                <button type="submit">
-                    View Schedule
+            <a href="<?php echo BASE_URL; ?>/modules/doctors/create.php">
+                <button type="button">
+                    + Create Doctor Profile
                 </button>
-
-            </form>
-
-            <hr>
+            </a>
 
         <?php endif; ?>
 
-        <?php if ($selectedDoctor): ?>
+        <a href="<?php echo BASE_URL; ?>/modules/doctors/schedules/index.php">
+            <button type="button">
+                View Doctor Schedules
+            </button>
+        </a>
 
-            <h2>
-                <?php echo e($selectedDoctor['full_name']); ?>
-            </h2>
+        <hr>
 
-            <p>
-                <strong>Specialization:</strong>
-                <?php echo e($selectedDoctor['specialization']); ?>
-            </p>
+        <h3>Search Doctors</h3>
 
-            <h3>Weekly Schedule</h3>
+        <form method="GET" action="">
 
-            <?php if ($_SESSION['role'] === 'admin'): ?>
+            <label for="search">
+                Doctor ID, Name, Specialization or Staff Username
+            </label>
 
-                <p>
-                    <a href="<?php echo BASE_URL; ?>/modules/doctors/schedules/create.php?doctor_id=<?php echo $doctorId; ?>">
-                        + Add Schedule
-                    </a>
-                </p>
+            <br>
+
+            <input
+                type="text"
+                id="search"
+                name="search"
+                placeholder="Example: DOC-000001 or doctor name"
+                value="<?php echo e($search); ?>"
+            >
+
+            <br><br>
+
+            <button type="submit">Search</button>
+
+            <a href="<?php echo BASE_URL; ?>/modules/doctors/index.php">
+                Clear Search
+            </a>
+
+        </form>
+
+        <hr>
+
+        <h3>Registered Doctors</h3>
+
+        <?php if ($result->num_rows > 0): ?>
+
+            <table border="1" cellpadding="10" cellspacing="0">
+
+                <thead>
+
+                    <tr>
+                        <th>Doctor ID</th>
+                        <th>Doctor Name</th>
+                        <th>Specialization</th>
+                        <th>Consultation Fee</th>
+                        <th>Consultation Duration</th>
+                        <th>Daily Limit</th>
+                        <th>Staff Username</th>
+                        <th>Account Status</th>
+                        <th>Action</th>
+                    </tr>
+
+                </thead>
+
+                <tbody>
+
+                    <?php while ($doctor = $result->fetch_assoc()): ?>
+
+                        <?php $doctorId = (int) $doctor['doctor_id']; ?>
+
+                        <tr>
+
+                            <td>
+                                <strong>
+                                    <?php
+                                    echo 'DOC-' . str_pad(
+                                        (string) $doctorId,
+                                        6,
+                                        '0',
+                                        STR_PAD_LEFT
+                                    );
+                                    ?>
+                                </strong>
+                            </td>
+
+                            <td><?php echo e($doctor['full_name']); ?></td>
+
+                            <td><?php echo e($doctor['specialization']); ?></td>
+
+                            <td>
+                                ৳<?php echo number_format(
+                                    (float) $doctor['consultation_fee'],
+                                    2
+                                ); ?>
+                            </td>
+
+                            <td>
+                                <?php echo (int) $doctor['default_consultation_minutes']; ?>
+                                minutes
+                            </td>
+
+                            <td>
+                                <?php echo (int) $doctor['daily_appointment_limit']; ?>
+                            </td>
+
+                            <td><?php echo e($doctor['username']); ?></td>
+
+                            <td>
+                                <?php echo e(ucfirst($doctor['account_status'])); ?>
+                            </td>
+
+                            <td>
+
+                                <?php if ($role !== 'doctor'): ?>
+
+                                    <a href="<?php echo BASE_URL; ?>/modules/doctors/view.php?id=<?php echo $doctorId; ?>">
+                                        View Profile
+                                    </a>
+
+                                    |
+
+                                <?php endif; ?>
+
+                                <a href="<?php echo BASE_URL; ?>/modules/doctors/schedules/index.php?doctor_id=<?php echo $doctorId; ?>">
+                                    Schedule
+                                </a>
+
+                                <?php if ($role === 'admin'): ?>
+
+                                    |
+
+                                    <a href="<?php echo BASE_URL; ?>/modules/doctors/edit.php?id=<?php echo $doctorId; ?>">
+                                        Edit Profile
+                                    </a>
+
+                                <?php endif; ?>
+
+                            </td>
+
+                        </tr>
+
+                    <?php endwhile; ?>
+
+                </tbody>
+
+            </table>
+
+            <br>
+
+            <!-- Pagination -->
+
+            <?php if ($page > 1): ?>
+
+                <a href="?search=<?php echo urlencode($search); ?>&page=<?php echo $page - 1; ?>">
+                    Previous
+                </a>
 
             <?php endif; ?>
 
-            <?php if (count($schedules) > 0): ?>
+            Page <?php echo $page; ?> of <?php echo $totalPages; ?>
 
-                <table border="1" cellpadding="10" cellspacing="0">
+            <?php if ($page < $totalPages): ?>
 
-                    <thead>
-
-                        <tr>
-                            <th>Day</th>
-                            <th>Start Time</th>
-                            <th>End Time</th>
-                            <th>Status</th>
-                        </tr>
-
-                    </thead>
-
-                    <tbody>
-
-                        <?php foreach ($schedules as $schedule): ?>
-
-                            <tr>
-
-                                <td>
-                                    <?php
-                                    echo e(
-                                        $dayNames[
-                                            (int) $schedule['day_of_week']
-                                        ]
-                                    );
-                                    ?>
-                                </td>
-
-                                <td>
-                                    <?php
-                                    echo formatTime(
-                                        $schedule['start_time']
-                                    );
-                                    ?>
-                                </td>
-
-                                <td>
-                                    <?php
-                                    echo formatTime(
-                                        $schedule['end_time']
-                                    );
-                                    ?>
-                                </td>
-
-                                <td>
-                                    <?php
-                                    echo $schedule['is_active']
-                                        ? 'Active'
-                                        : 'Inactive';
-                                    ?>
-                                </td>
-
-                            </tr>
-
-                        <?php endforeach; ?>
-
-                    </tbody>
-
-                </table>
-
-            <?php else: ?>
-
-                <p>
-                    No weekly schedule has been created
-                    for this doctor yet.
-                </p>
+                <a href="?search=<?php echo urlencode($search); ?>&page=<?php echo $page + 1; ?>">
+                    Next
+                </a>
 
             <?php endif; ?>
 
         <?php else: ?>
 
-            <p>
-                No doctor profile is currently available.
-            </p>
+            <p>No doctors found.</p>
 
         <?php endif; ?>
-
-        <hr>
-
-        <a href="<?php echo BASE_URL; ?>/modules/doctors/index.php">
-            Back to Doctor Management
-        </a>
 
     </section>
 
 </main>
 
 </body>
-
 </html>
+
+<?php
+
+$stmt->close();
+
+?>

@@ -17,6 +17,11 @@ require_once __DIR__ . '/../config/app.php';
 
 <body>
 
-<header>
-    <h2>Clinic & Pharmacy System</h2>
+<header class="site-header">
+    <div class="site-header-inner">
+        <a class="site-brand" href="<?php echo BASE_URL; ?>/index.php">
+            Clinic <span>&amp;</span> Pharmacy System
+        </a>
+        <p>Care coordination, made simpler.</p>
+    </div>
 </header>

@@ -14,43 +14,45 @@ if (isset($_SESSION['user_id'])) {
 
 ?>
 
-<nav>
-    <a href="<?php echo BASE_URL; ?>/index.php">Home</a>
-    <a href="<?php echo BASE_URL; ?>/index.php#about">About</a>
-    <a href="<?php echo BASE_URL; ?>/index.php#contact">Contact</a>
+<nav class="site-nav" aria-label="Main navigation">
+    <div class="site-nav-links">
+        <a href="<?php echo BASE_URL; ?>/index.php">Home</a>
+        <a href="<?php echo BASE_URL; ?>/index.php#about">About</a>
+        <a href="<?php echo BASE_URL; ?>/index.php#contact">Contact</a>
 
-    <?php if (isset($_SESSION['user_id'])): ?>
+        <?php if (isset($_SESSION['user_id'])): ?>
 
-        <?php if (($_SESSION['role'] ?? '') === 'admin'): ?>
+            <?php if (($_SESSION['role'] ?? '') === 'admin'): ?>
 
-            <a href="<?php echo BASE_URL; ?>/modules/admin/dashboard.php">
-                Admin Dashboard
+                <a href="<?php echo BASE_URL; ?>/modules/admin/dashboard.php">
+                    Admin Dashboard
+                </a>
+
+            <?php endif; ?>
+
+            <form
+                class="nav-logout"
+                action="<?php echo BASE_URL; ?>/modules/auth/logout.php"
+                method="POST"
+            >
+
+                <input
+                    type="hidden"
+                    name="csrf_token"
+                    value="<?php echo htmlspecialchars($_SESSION['logout_csrf'], ENT_QUOTES, 'UTF-8'); ?>"
+                >
+
+                <button type="submit">Logout</button>
+
+            </form>
+
+        <?php else: ?>
+
+            <a href="<?php echo BASE_URL; ?>/modules/auth/login.php">
+                Staff Login
             </a>
 
         <?php endif; ?>
-
-        <form
-            action="<?php echo BASE_URL; ?>/modules/auth/logout.php"
-            method="POST"
-            style="display: inline;"
-        >
-
-            <input
-                type="hidden"
-                name="csrf_token"
-                value="<?php echo htmlspecialchars($_SESSION['logout_csrf']); ?>"
-            >
-
-            <button type="submit">Logout</button>
-
-        </form>
-
-    <?php else: ?>
-
-        <a href="<?php echo BASE_URL; ?>/modules/auth/login.php">
-            Staff Login
-        </a>
-
-    <?php endif; ?>
+    </div>
 
 </nav>

@@ -50,9 +50,29 @@ require_role(['admin']);
             </a>
         </li>
 
-        <li>Manage Patients (Coming Soon)</li>
-        <li>Manage Doctors (Coming Soon)</li>
+        <li>
+            <a href="<?php echo BASE_URL; ?>/modules/patients/index.php">
+                Patient Management
+            </a>
+        </li>
+        <li>
+            <a href="<?php echo BASE_URL; ?>/modules/doctors/index.php">
+                Doctor Management
+            </a>
+        </li>
+
+        <li>
+            <a href="<?php echo BASE_URL; ?>/modules/doctors/schedules/index.php">
+                Doctor Schedules
+            </a>
+        </li>
         <li>View Reports (Coming Soon)</li>
+
+        <li>
+            <a href="<?php echo BASE_URL; ?>/modules/auth/change_password.php">
+                Change My Password
+            </a>
+        </li>
 
     </ul>
 
