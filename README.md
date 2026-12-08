@@ -42,3 +42,6 @@ These check the schedule only; counting booked appointments against the limit is
 
 ## Security pattern (every state-changing page)
 `require_role` -> POST -> CSRF -> validate -> prepared statement -> transaction -> `log_audit`
+
+
+new update coming
